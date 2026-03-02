@@ -1,0 +1,27 @@
+---
+title: "mt vernon population change"
+format: html
+editor: visual
+---
+
+# Fact Check for mt vernon population change
+
+
+# Setup
+```{r}
+# turn off scientific notation
+options(scipen = 999)
+
+# load proprietary BB Functions
+source('functions/fxns.R')
+
+# load Packages
+library(tidyverse)
+```
+
+Sentence goes here...
+```{r}
+# Code that produces the sentence goes here...
+
+
+```

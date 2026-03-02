@@ -1,0 +1,122 @@
+---
+title: "important_places"
+editor: visual
+---
+
+```{r}
+
+
+
+# agora
+
+real_property <- 
+  st_read("data/Property_Information.geojson")
+
+addresses <- c(
+  # Brewer's Art
+  "1106 N CHARLES ST",
+  # Chase Brexton
+  "1111 N CHARLES ST",
+  # Agora
+  "14 W MOUNT VERNON PL",
+  # Eddie's of MV
+  "7 W EAGER ST",
+  # UB
+  ## Robert L. Bogomolny Library
+  "1420 MARYLAND AVE",
+  # Liberal Arts and Policy Building
+  "10 W PRESTON ST",
+  # William H. Thumel Sr. Business Cente
+  "11 W MOUNT ROYAL AVE",
+   # H. Mebane Turner Learning Commons,
+   # Gordon Plaza &
+   # Academic Center
+  "1420 N CHARLES ST",
+  # John and Frances Angelos Law Center
+  "1401 N CHARLES ST",
+  "1319 N CHARLES ST",
+  # UBalt Student Center
+  "21 W MOUNT ROYAL AVE",
+  # Charles Royal Building
+  "1319 N CHARLES ST",
+  # Ubalt foundation building
+  "1130 N CHARLES ST"
+               )
+
+ub_addresses <- c(
+    # UB
+  ## Robert L. Bogomolny Library
+  "1420 MARYLAND AVE",
+  # Liberal Arts and Policy Building
+  "10 W PRESTON ST",
+  # William H. Thumel Sr. Business Cente
+  "11 W MOUNT ROYAL AVE",
+   # H. Mebane Turner Learning Commons,
+   # Gordon Plaza &
+   # Academic Center
+  "1420 N CHARLES ST",
+  # John and Frances Angelos Law Center
+  "1401 N CHARLES ST",
+  "1319 N CHARLES ST",
+  # UBalt Student Center
+  "21 W MOUNT ROYAL AVE",
+  # Charles Royal Building
+  "1319 N CHARLES ST",
+  # Ubalt foundation building
+  "1130 N CHARLES ST"
+)
+
+
+important_props <- real_property %>% 
+  mutate(FULLADDR == str_squish(FULLADDR)) %>% 
+  filter(FULLADDR %in% addresses) %>%
+    select(FULLADDR, 
+         OWNER_1,
+         NEIGHBOR) %>% 
+  mutate(group = 
+           case_when(
+             FULLADDR %in% ub_addresses ~ "University of Baltimore",
+             FULLADDR == "1106 N CHARLES ST" ~ "The Brewer's Art",
+             FULLADDR == "1111 N CHARLES ST" ~ "Chase Brexton",
+             FULLADDR == "7 W EAGER ST" ~ "Eddie's of MV",
+             FULLADDR == "14 W MOUNT VERNON PL" ~ "Agora",
+             TRUE ~ "Other"
+           ),
+         fill = case_when(
+           group == "University of Baltimore" ~ "#05badd",
+           group == "The Brewer's Art" ~ "#ff8007",
+           group == "Chase Brexton" ~ "#bb3cc2",
+           group == "Eddie's of MV" ~ "#4ba674",
+           group == "Agora" ~ "#e13100",
+           TRUE ~ "gray"
+         ),
+         pattern = "diagonal-down",
+         `pattern-line-width` = 3,
+         `pattern-line-gap` = 3,
+         opacity = .45
+  ) 
+
+important_props %>% 
+  st_write("data/output/important_properties.geojson", delete_dsn = TRUE)
+         
+         
+  
+
+important_props %>% 
+  mapview(zcol = "group") +
+  # mapview(mv_props, zcol = "md_ave") +
+  # mapview(mv_nsa, alpha.regions = 0.1) +
+  mapview(midtown_shape, alpha.regions = 0.1, col.regions = "red")
+
+
+mv_props <- real_property %>% 
+  filter(str_detect(NEIGHBOR,"MOUNT VERNON|MID-TOWN BELVEDERE")) %>% 
+  select(FULLADDR, 
+         OWNER_1,
+         NEIGHBOR) %>% 
+  mutate(md_ave = ifelse(str_detect(FULLADDR, "MARYLAND"), "MD", "Other"))
+  # mapview(zcol = "owner_som") %>%
+
+
+
+```

@@ -1,0 +1,363 @@
+---
+title: "mt vernon population change"
+format: html
+editor: visual
+---
+
+# Setup
+
+```{r}
+# turn off scientific notation
+options(scipen = 999)
+
+# load proprietary BB Functions
+source('functions/fxns.R')
+
+# load Packages
+library(tidyverse)
+library(tidycensus)
+library(sf)
+library(mapview)
+library(tigris)
+
+census_variables <- load_variables(year = 2024, dataset = "acs5", cache = TRUE)
+census_variables_14 <- load_variables(year = 2014, dataset = "acs5", cache = TRUE)
+
+baltimore_nsa <- 
+  st_read("data/Neighborhood_Statistical_Area_(NSA)_Boundaries (1).geojson")
+
+mv_nsa <- 
+  baltimore_nsa %>% 
+  filter(str_detect(Name, "Mount Vernon")) %>% 
+  st_make_valid()
+
+midtown_belvy_nsa <- 
+  baltimore_nsa %>% 
+  filter(str_detect(Name, "Mid-Town Belvedere")) %>% 
+  st_make_valid()
+
+baltimore_csa <- 
+  st_read("data/shapes/Community_Statistical_Areas_(CSAs)__Reference_Boundaries.geojson") %>% 
+  st_make_valid() %>% 
+  clean_names()
+
+midtown_shape <- 
+  baltimore_csa %>% 
+  filter(str_detect(csa2020, "Midtown")) %>% 
+  st_make_valid()
+
+midtown_shape %>% 
+  st_write("data/output/midtown_shape.geojson", delete_dsn = TRUE)
+
+
+```
+
+
+```{r}
+# load 2020-2024 5-year ACS data for Baltimore, MD
+baltimore_acs_2024 <- get_acs(geography = "tract", 
+                         state = "MD", 
+                         county = "Baltimore city", 
+                         variables = c(
+                              # demographics
+                              population = "B01003_001",
+                              black_population = "B02001_003",
+                              white_population = "B02001_002",
+                              # hispanic_population = "B03003_003",
+                              asian_population = "B02001_005",
+                              native_population = "B02001_004",
+                              other_population = "B02001_007",
+                              mixed_race_population = "B02001_008",
+                              # owners vs. renters 
+                              total_occupied = "B25003_001",
+                              owner_occupied = "B25003_002",
+                              renter_occupied = "B25003_003",
+                              # how long have people lived there?
+                              total_pop_in_occupied_units = "B25026_001",
+                              pop_in_owner_occupied_units_2023_or_later = "B25026_003",
+                              pop_in_owner_occupied_units_2020_to_2022 = "B25026_004",
+                              pop_in_owner_occupied_units_2010_to_2019 = "B25026_005",
+                              pop_in_owner_occupied_units_2000_to_2009 = "B25026_006",
+                              pop_in_owner_occupied_units_1990_to_1999 = "B25026_007",
+                              pop_in_owner_occupied_units_1989_or_earlier = "B25026_008",
+                              pop_in_renter_occupied_units_2023_or_later = "B25026_010",
+                              pop_in_renter_occupied_units_2020_to_2022 = "B25026_011",
+                              pop_in_renter_occupied_units_2010_to_2019 = "B25026_012",
+                              pop_in_renter_occupied_units_2000_to_2009 = "B25026_013",
+                              pop_in_renter_occupied_units_1990_to_1999 = "B25026_014",
+                              pop_in_renter_occupied_units_1989_or_earlier = "B25026_015",
+                              # household income 
+                              median_household_income = "B19013_001"
+                              ), 
+                         year = 2024, 
+                         geometry = TRUE,
+                         output = "wide") %>% 
+  tigris::erase_water(area_threshold = .90) %>% 
+  st_make_valid()
+
+# load 2010-2014 ACS-5 year data for Baltimore, MD
+baltimore_acs_2014 <- get_acs(geography = "tract", 
+                         state = "MD", 
+                         county = "Baltimore city", 
+                         variables = c(
+                              # demographics
+                              population = "B01003_001",
+                              black_population = "B02001_003",
+                              white_population = "B02001_002",
+                              # hispanic_population = "B03003_003",
+                              asian_population = "B02001_005",
+                              native_population = "B02001_004",
+                              other_population = "B02001_007",
+                              mixed_race_population = "B02001_008",
+                              # owners vs. renters 
+                              total_occupied = "B25003_001",
+                              owner_occupied = "B25003_002",
+                              renter_occupied = "B25003_003",
+                              # household income 
+                              median_household_income = "B19013_001"
+                              # how long have people lived there?
+                              ), 
+                         year = 2014, 
+                         geometry = TRUE,
+                         output = "wide") %>% 
+  tigris::erase_water(area_threshold = .90) %>% 
+  st_make_valid()
+
+# baltimore_city_pop_acs_5 <- get_acs(geography = "county", 
+#                          state = "MD", 
+#                          county = "Baltimore city", 
+#                          variables = c(
+#                               # demographics
+#                               population = "B01003_001"
+#                               ), 
+#                          year = 2024, 
+#                          output = "wide") 
+```
+
+```{r}
+# change crs for spatial interpolation 
+
+# NSAs
+baltimore_nsa_for_interpolation <-
+  baltimore_nsa %>% 
+  clean_names() %>% 
+  select(name) %>% 
+  st_transform(3857) %>%  # match CRS
+  rename(neighborhood = name)
+
+# Tracts 
+
+## 2024
+baltimore_tracts_for_interpolation_2024 <-
+  baltimore_acs_2024 %>% 
+  st_transform(3857) %>%  # match CRS
+  clean_names() %>% 
+  select(-ends_with("_m") | -ends_with("m")) %>% 
+  rename(tract = name) %>% 
+  mutate(tract_area = st_area(.)) %>% 
+  mutate(
+    pop_2023_or_later = pop_in_owner_occupied_units_2023_or_later_e + pop_in_renter_occupied_units_2023_or_later_e,
+    pop_2020_to_2022 = pop_in_owner_occupied_units_2020_to_2022e + pop_in_renter_occupied_units_2020_to_2022e,
+    pop_2010_to_2019 = pop_in_owner_occupied_units_2010_to_2019e + pop_in_renter_occupied_units_2010_to_2019e,
+    pop_2000_to_2009 = pop_in_owner_occupied_units_2000_to_2009e + pop_in_renter_occupied_units_2000_to_2009e,
+    pop_1990_to_1999 = pop_in_owner_occupied_units_1990_to_1999e + pop_in_renter_occupied_units_1990_to_1999e,
+    pop_1989_or_earlier = pop_in_owner_occupied_units_1989_or_earlier_e + pop_in_renter_occupied_units_1989_or_earlier_e
+  )
+
+## 2014 
+baltimore_tracts_for_interpolation_2014 <-
+  baltimore_acs_2014 %>% 
+  st_transform(3857) %>%  # match CRS
+  clean_names() %>% 
+  select(-ends_with("_m")) %>% 
+  rename(tract = name) %>% 
+  mutate(tract_area = st_area(.))
+```
+ 
+# Interpolation (2024)
+```{r}
+# intersection with demographic estimates
+baltimore_nsa_estimated_demographics_acs_24 <- 
+  baltimore_nsa_for_interpolation %>%
+  st_intersection(baltimore_tracts_for_interpolation_2024) %>%
+  mutate(
+    # Calculate intersection area
+    intersection_area = st_area(geometry),
+    # Calculate what proportion of the original tract this intersection represents
+    area_weight = as.numeric(intersection_area / tract_area)
+  ) %>% 
+  # Weight the population estimates by area proportion
+  mutate(
+    weighted_total_pop = population_e * area_weight,
+    weighted_black_pop = black_population_e * area_weight,
+    weighted_white_pop = white_population_e * area_weight,
+    # weighted_hispanic_pop = hispanic_population_e * area_weight,
+    weighted_asian_pop = asian_population_e * area_weight,
+    weighted_native_pop = native_population_e * area_weight,
+    weighted_other_pop = other_population_e * area_weight,
+    weighted_mixed_pop = mixed_race_population_e * area_weight,
+    weighted_total_occupied_units = total_occupied_e * area_weight,
+    weighted_owner_occupied_units = owner_occupied_e * area_weight,
+    weighted_renter_occupied_units = renter_occupied_e * area_weight,
+    pop_2023_or_later = pop_2023_or_later * area_weight,
+    pop_2020_to_2022 = pop_2020_to_2022 * area_weight,
+    pop_2010_to_2019 = pop_2010_to_2019 * area_weight,
+    pop_2000_to_2009 = pop_2000_to_2009 * area_weight,
+    pop_1990_to_1999 = pop_1990_to_1999 * area_weight,
+    pop_1989_or_earlier = pop_1989_or_earlier * area_weight
+  ) %>%
+  # Aggregate by district
+  st_drop_geometry() %>% 
+  group_by(neighborhood) %>% 
+  summarise(
+    total_pop_est = round(sum(weighted_total_pop, na.rm = TRUE)),
+    black_pop_est = round(sum(weighted_black_pop, na.rm = TRUE)),
+    white_pop_est = round(sum(weighted_white_pop, na.rm = TRUE)),
+    # hispanic_pop_est = round(sum(weighted_hispanic_pop, na.rm = TRUE)),
+    asian_pop_est = round(sum(weighted_asian_pop, na.rm = TRUE)),
+    native_pop_est = round(sum(weighted_native_pop, na.rm = TRUE)),
+    other_pop_est = round(sum(weighted_other_pop, na.rm = TRUE)),
+    mixed_pop_est = round(sum(weighted_mixed_pop, na.rm = TRUE)),
+    total_occupied_units_est = round(sum(weighted_total_occupied_units, na.rm = TRUE)),
+    owner_occupied_units_est = round(sum(weighted_owner_occupied_units, na.rm = TRUE)),
+    renter_occupied_units_est = round(sum(weighted_renter_occupied_units, na.rm = TRUE)),
+    pop_2023_or_later_est = round(sum(pop_2023_or_later, na.rm = TRUE)),
+    pop_2020_to_2022_est = round(sum(pop_2020_to_2022, na.rm = TRUE)),
+    pop_2010_to_2019_est = round(sum(pop_2010_to_2019, na.rm = TRUE)),
+    pop_2000_to_2009_est = round(sum(pop_2000_to_2009, na.rm = TRUE)),
+    pop_1990_to_1999_est = round(sum(pop_1990_to_1999, na.rm = TRUE)),
+    pop_1989_or_earlier_est = round(sum(pop_1989_or_earlier, na.rm = TRUE)),
+    .groups = 'drop'
+  ) %>% 
+  mutate(
+    black_pct_est = round(black_pop_est / total_pop_est * 100, 2), 
+    white_pct_est = round(white_pop_est / total_pop_est * 100, 2), 
+    # hispanic_pct_est = hispanic_pop_est / total_pop_est * 100,
+    asian_pct_est = round(asian_pop_est / total_pop_est * 100, 2), 
+    native_pct_est = round(native_pop_est / total_pop_est * 100, 2), 
+    other_pct_est = round(other_pop_est / total_pop_est * 100, 2), 
+    mixed_pct_est = round(mixed_pop_est / total_pop_est * 100, 2),
+    owner_occupied_pct_est = round(owner_occupied_units_est / total_occupied_units_est * 100, 2), 
+    renter_occupied_pct_est = round(renter_occupied_units_est / total_occupied_units_est * 100, 2),
+    pct_2023_or_later_est = round(pop_2023_or_later_est / total_pop_est * 100, 2),
+    pct_2020_to_2022_est = round(pop_2020_to_2022_est / total_pop_est * 100, 2),
+    pct_2010_to_2019_est = round(pop_2010_to_2019_est / total_pop_est * 100, 2),
+    pct_2000_to_2009_est = round(pop_2000_to_2009_est / total_pop_est * 100, 2),
+    pct_1990_to_1999_est = round(pop_1990_to_1999_est / total_pop_est * 100, 2),
+    pct_1989_or_earlier_est = round(pop_1989_or_earlier_est / total_pop_est * 100, 2)
+  ) 
+
+baltimore_nsa_estimated_demographics_acs_24 %>% 
+  filter(neighborhood == "Mount Vernon") %>% 
+  write_csv("data/output/mt_vernon_estimated_demographics_and_characteristics.csv")
+
+# MV
+mt_vernon_pcts_2024 <- 
+  baltimore_nsa_estimated_demographics_acs_24 %>% 
+  filter(neighborhood == "Mount Vernon") %>% 
+  pivot_longer(
+    cols = -neighborhood,
+    names_to = "variable",
+    values_to = "value"
+  ) %>% 
+  # filter(str_detect(variable, "pct")) %>% 
+  mutate(survey = "2020-2024") %>% 
+  select(variable, value)
+
+# MTB
+midtown_belvy_pcts_2024 <- 
+  baltimore_nsa_estimated_demographics_acs_24 %>% 
+  filter(neighborhood == "Mid-Town Belvedere") %>% 
+  pivot_longer(
+    cols = -neighborhood,
+    names_to = "variable",
+    values_to = "value"
+  ) %>% 
+  # filter(str_detect(variable, "pct")) %>% 
+  mutate(survey = "2020-2024") %>% 
+  select(variable, value)
+
+midtown_belvy_pcts_2024 %>% 
+  write_csv("data/output/mtb_estimated_demographics_and_characteristics.csv")
+
+
+
+```
+
+# Interpolation (2014)
+```{r}
+# intersection with demographic estimates
+baltimore_nsa_estimated_demographics_acs_14 <- 
+  baltimore_nsa_for_interpolation %>%
+  st_intersection(baltimore_tracts_for_interpolation_2014) %>%
+  mutate(
+    # Calculate intersection area
+    intersection_area = st_area(geometry),
+    # Calculate what proportion of the original tract this intersection represents
+    area_weight = as.numeric(intersection_area / tract_area)
+  ) %>% 
+  # Weight the population estimates by area proportion
+  mutate(
+    weighted_total_pop = population_e * area_weight,
+    weighted_black_pop = black_population_e * area_weight,
+    weighted_white_pop = white_population_e * area_weight,
+    # weighted_hispanic_pop = hispanic_population_e * area_weight,
+    weighted_asian_pop = asian_population_e * area_weight,
+    weighted_native_pop = native_population_e * area_weight,
+    weighted_other_pop = other_population_e * area_weight,
+    weighted_mixed_pop = mixed_race_population_e * area_weight,
+    weighted_total_occupied_units = total_occupied_e * area_weight,
+    weighted_owner_occupied_units = owner_occupied_e * area_weight,
+    weighted_renter_occupied_units = renter_occupied_e * area_weight
+  ) %>%
+  # Aggregate by district
+  st_drop_geometry() %>% 
+  group_by(neighborhood) %>% 
+  summarise(
+    total_pop_est = round(sum(weighted_total_pop, na.rm = TRUE)),
+    black_pop_est = round(sum(weighted_black_pop, na.rm = TRUE)),
+    white_pop_est = round(sum(weighted_white_pop, na.rm = TRUE)),
+    # hispanic_pop_est = round(sum(weighted_hispanic_pop, na.rm = TRUE)),
+    asian_pop_est = round(sum(weighted_asian_pop, na.rm = TRUE)),
+    native_pop_est = round(sum(weighted_native_pop, na.rm = TRUE)),
+    other_pop_est = round(sum(weighted_other_pop, na.rm = TRUE)),
+    mixed_pop_est = round(sum(weighted_mixed_pop, na.rm = TRUE)),
+    total_occupied_units_est = round(sum(weighted_total_occupied_units, na.rm = TRUE)),
+    owner_occupied_units_est = round(sum(weighted_owner_occupied_units, na.rm = TRUE)),
+    renter_occupied_units_est = round(sum(weighted_renter_occupied_units, na.rm = TRUE)),
+    .groups = 'drop'
+  ) %>% 
+  mutate(
+    black_pct_est = round(black_pop_est / total_pop_est * 100, 2), 
+    white_pct_est = round(white_pop_est / total_pop_est * 100, 2), 
+    # hispanic_pct_est = hispanic_pop_est / total_pop_est * 100,
+    asian_pct_est = round(asian_pop_est / total_pop_est * 100, 2), 
+    native_pct_est = round(native_pop_est / total_pop_est * 100, 2), 
+    other_pct_est = round(other_pop_est / total_pop_est * 100, 2), 
+    mixed_pct_est = round(mixed_pop_est / total_pop_est * 100, 2),
+    owner_occupied_pct_est = round(owner_occupied_units_est / total_occupied_units_est * 100, 2), 
+    renter_occupied_pct_est = round(renter_occupied_units_est / total_occupied_units_est * 100, 2)
+  ) 
+
+mt_vernon_pcts_2014 <- 
+  baltimore_nsa_estimated_demographics_acs_14 %>% 
+  filter(neighborhood == "Mount Vernon") %>% 
+  pivot_longer(
+    cols = -neighborhood,
+    names_to = "variable",
+    values_to = "value"
+  ) %>% 
+  # filter(str_detect(variable, "pct")) %>% 
+  mutate(survey = "2010-2014") %>% 
+  select(variable, value)
+```
+
+```{r}
+mt_vernon_pcts_2024 %>% 
+  left_join(mt_vernon_pcts_2014, by = "variable",
+            suffix = c("_2024", "_2014")) %>% 
+  mutate(change = value_2024 - value_2014) %>% 
+  select(variable, value_2014, value_2024, change) %>% 
+  write_csv("data/output/mt_vernon_population_characteristics_change_2014_to_2024.csv")
+
+```
